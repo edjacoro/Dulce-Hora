@@ -629,6 +629,8 @@ app.get("/api/sales/summary", requireAuth, async (req, res) => {
       item_units: string;
       coffee_units: string;
       item_detail_tickets: string;
+      detail_eligible_tickets: string;
+      detail_covered_tickets: string;
     }>(
       `select
          coalesce(sum(${netTotal}), 0)::text as net_sales,
@@ -638,6 +640,10 @@ app.get("/api/sales/summary", requireAuth, async (req, res) => {
          coalesce(sum((select count(si.id) from sale_items si where si.sales_document_id = sd.id)), 0)::text as item_units,
          coalesce(sum(case when sd.raw_data->>'_detailVerified' = 'true'
            or exists (select 1 from sale_items si where si.sales_document_id = sd.id) then 1 else 0 end), 0)::text as item_detail_tickets,
+         count(*) filter (where sd.status = 'active' and sd.source = 'dulce-hora-panel')::text as detail_eligible_tickets,
+         count(*) filter (where sd.status = 'active' and sd.source = 'dulce-hora-panel'
+           and (sd.raw_data->>'_detailVerified' = 'true'
+             or exists (select 1 from sale_items si where si.sales_document_id = sd.id)))::text as detail_covered_tickets,
          coalesce(sum((
            select coalesce(sum(
              case
@@ -731,6 +737,8 @@ app.get("/api/sales/summary", requireAuth, async (req, res) => {
   const itemUnits = Number(summary?.item_units ?? 0);
   const coffeeUnits = Number(summary?.coffee_units ?? 0);
   const itemDetailTickets = Number(summary?.item_detail_tickets ?? 0);
+  const detailEligibleTickets = Number(summary?.detail_eligible_tickets ?? 0);
+  const detailCoveredTickets = Number(summary?.detail_covered_tickets ?? 0);
 
   res.json({
     range,
@@ -743,7 +751,7 @@ app.get("/api/sales/summary", requireAuth, async (req, res) => {
       unitsPerTicket: itemDetailTickets > 0 ? itemUnits / itemDetailTickets : 0,
       coffeeCount: coffeeUnits,
       itemDetailTickets,
-      itemDetailCoverage: tickets > 0 ? itemDetailTickets / tickets : 1
+      itemDetailCoverage: detailEligibleTickets > 0 ? detailCoveredTickets / detailEligibleTickets : 1
     },
     byDate: byDate.rows,
     byPayment: byPayment.rows,
