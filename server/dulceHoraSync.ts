@@ -1727,9 +1727,10 @@ function normalizeDocumentType(tipo: unknown) {
   return labels[value] ?? value;
 }
 
-function listingTypeFromDetail(tipo: unknown) {
+export function listingTypeFromDetail(tipo: unknown) {
   const value = String(tipo);
-  if (["1", "3", "6", "8", "11", "13"].includes(value)) return "C";
+  if (["6", "8"].includes(value)) return "B";
+  if (["1", "3", "11", "13"].includes(value)) return "C";
   return value;
 }
 
