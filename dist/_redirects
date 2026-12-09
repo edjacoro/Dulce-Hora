@@ -1,3 +1,0 @@
-/api/integration/dulce-hora/detail-backfill /.netlify/functions/detail-backfill-background 200!
-/api/* /.netlify/functions/api/:splat 200
-/* /index.html 200
