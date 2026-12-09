@@ -76,6 +76,13 @@ type BusinessHourRow = {
   active: boolean;
 };
 
+type BusinessHourExceptionRow = {
+  business_date: string;
+  open_time: string | null;
+  close_time: string | null;
+  active: boolean;
+};
+
 type PersistedShiftRow = {
   id: string;
   shift_date: string;
@@ -310,6 +317,16 @@ const scheduleHolidayInputSchema = z.object({
     .nullable()
 });
 
+const businessHourExceptionSchema = z.object({
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isRealDate, "Fecha invalida"),
+  active: z.boolean(),
+  openTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullable(),
+  closeTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullable()
+}).refine((value) => value.active
+  ? Boolean(value.openTime && value.closeTime && value.openTime < value.closeTime)
+  : value.openTime === null && value.closeTime === null,
+{ message: "Indica apertura y cierre validos, o marca el local como cerrado" });
+
 export function registerScheduleRoutes(app: Express) {
   app.get("/api/employees", requireAuth, async (req, res) => {
     const scope = await readBranchScope(req, req.user!.organization_id);
@@ -460,8 +477,7 @@ export function registerScheduleRoutes(app: Express) {
 
     await ensureDefaultScheduleForMonth(req.user!.organization_id, branch.id, month, range);
 
-    await ensureBranchBusinessHours(db, branch.id);
-    const [employeesResult, shiftsResult, manualHolidaysResult, businessHoursResult] = await Promise.all([
+    const [employeesResult, shiftsResult, hoursData] = await Promise.all([
       db.query<EmployeeRow>(
         `select id, name, role, weekly_hours::text, monthly_net_salary::text,
                 monthly_gross_salary::text, employer_cost::text, photo_url,
@@ -496,36 +512,11 @@ export function registerScheduleRoutes(app: Express) {
          order by ss.shift_date, ss.start_time, e.name`,
         [branch.id, range.from, range.to]
       ),
-      db.query<ManualHolidayRow>(
-        `select id,
-                holiday_date::text as holiday_date,
-                name,
-                kind,
-                substring(close_at::text from 1 for 5) as close_at,
-                source,
-                active
-         from schedule_holidays
-         where branch_id = $1
-           and holiday_date >= $2
-           and holiday_date <= $3
-           and active = true
-         order by holiday_date`,
-        [branch.id, range.from, range.to]
-      ),
-      db.query<BusinessHourRow>(
-        `select weekday,
-                substring(open_time::text from 1 for 5) as open_time,
-                substring(close_time::text from 1 for 5) as close_time,
-                active
-         from branch_business_hours
-         where branch_id = $1
-         order by weekday`,
-        [branch.id]
-      )
+      loadBusinessHoursForRange(branch.id, range)
     ]);
 
     const employees = employeesResult.rows.map(formatEmployee);
-    const holidayMap = scheduleHolidayMap(range, manualHolidaysResult.rows);
+    const { holidayMap, businessHours } = hoursData;
     const shifts = shiftsResult.rows.flatMap((row) => {
       const holiday = scheduleHolidayForDate(row.shift_date, holidayMap);
       const time = effectiveShiftTime(row, holiday);
@@ -587,20 +578,6 @@ export function registerScheduleRoutes(app: Express) {
       };
     });
     const holidays = scheduleHolidaySummaries(holidayMap, shifts);
-    const businessHoursByWeekday = new Map(businessHoursResult.rows.map((row) => [row.weekday, row]));
-    const businessHours = daysBetween(range).map((date) => {
-      const configured = businessHoursByWeekday.get(weekdayNumber(date));
-      const holiday = holidayMap.get(date);
-      const active = Boolean(configured?.active) && holiday?.kind !== "closure";
-      return {
-        date,
-        weekday: weekdayLabel(date),
-        openTime: active ? configured?.open_time ?? null : null,
-        closeTime: active ? holiday?.closesAt ?? configured?.close_time ?? null : null,
-        active
-      };
-    });
-
     res.json({
       month,
       range,
@@ -620,6 +597,61 @@ export function registerScheduleRoutes(app: Express) {
         estimatedCost: sum(shifts.map((shift) => shift.estimatedCost))
       }
     });
+  });
+
+  app.get("/api/schedule/business-hours", requireAuth, async (req, res) => {
+    const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isRealDate).parse(req.query.date);
+    const scope = await readBranchScope(req, req.user!.organization_id);
+    if (!scope.branchId) {
+      res.status(400).json({ error: "Selecciona una sucursal para consultar el horario" });
+      return;
+    }
+    const { businessHours } = await loadBusinessHoursForRange(scope.branchId, { from: date, to: date });
+    res.json(businessHours[0]);
+  });
+
+  app.put("/api/schedule/business-hours", requireRole(["owner", "administrator", "manager"]), async (req, res) => {
+    const input = businessHourExceptionSchema.parse(req.body);
+    const branch = await readWriteBranch(req, req.user!.organization_id);
+    if (!branch) {
+      res.status(400).json({ error: "Selecciona una sucursal para guardar el horario" });
+      return;
+    }
+    const closure = await db.query<{ id: string }>(
+      `select id from schedule_holidays where branch_id = $1 and holiday_date = $2 and kind = 'closure' and active = true`,
+      [branch.id, input.date]
+    );
+    if (closure.rows.length) {
+      res.status(409).json({ error: "Ese dia tiene un cierre manual. Edita o elimina primero el cierre en Feriados." });
+      return;
+    }
+    await db.query(
+      `insert into branch_business_hour_exceptions
+         (id, branch_id, business_date, open_time, close_time, active, created_by)
+       values ($1, $2, $3, $4, $5, $6, $7)
+       on conflict (branch_id, business_date)
+       do update set open_time = excluded.open_time,
+                     close_time = excluded.close_time,
+                     active = excluded.active,
+                     updated_at = now()`,
+      [randomUUID(), branch.id, input.date, input.active ? input.openTime : null,
+        input.active ? input.closeTime : null, input.active, req.user!.id]
+    );
+    res.json({ ok: true });
+  });
+
+  app.delete("/api/schedule/business-hours/:date", requireRole(["owner", "administrator", "manager"]), async (req, res) => {
+    const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isRealDate).parse(req.params.date);
+    const branch = await readWriteBranch(req, req.user!.organization_id);
+    const result = await db.query<{ id: string }>(
+      `delete from branch_business_hour_exceptions where branch_id = $1 and business_date = $2 returning id`,
+      [branch.id, date]
+    );
+    if (!result.rows.length) {
+      res.status(404).json({ error: "No hay una excepcion de horario para ese dia" });
+      return;
+    }
+    res.json({ ok: true });
   });
 
   app.post("/api/schedule/holidays", requireRole(["owner", "administrator", "manager"]), async (req, res) => {
@@ -1487,23 +1519,71 @@ function scheduleOperation(action: string) {
 }
 
 async function ensureBranchBusinessHours(queryable: Queryable, branchId: string) {
-  const defaults = [
-    [0, "08:00", "19:00"],
-    [1, "07:30", "19:30"],
-    [2, "07:30", "19:30"],
-    [3, "07:30", "19:30"],
-    [4, "07:30", "19:30"],
-    [5, "07:30", "19:30"],
-    [6, "07:30", "19:30"]
-  ] as const;
-  for (const [weekday, openTime, closeTime] of defaults) {
-    await queryable.query(
-      `insert into branch_business_hours (id, branch_id, weekday, open_time, close_time, active)
-       values ($1, $2, $3, $4, $5, true)
-       on conflict (branch_id, weekday) do nothing`,
-      [`business-hours:${branchId}:${weekday}`, branchId, weekday, openTime, closeTime]
-    );
-  }
+  await queryable.query(
+    `insert into branch_business_hours (id, branch_id, weekday, open_time, close_time, active)
+     select 'business-hours:' || $1 || ':' || defaults.weekday, $1, defaults.weekday,
+            defaults.open_time::time, defaults.close_time::time, true
+     from (values
+       (0, '08:00', '19:00'), (1, '07:30', '19:30'), (2, '07:30', '19:30'),
+       (3, '07:30', '19:30'), (4, '07:30', '19:30'), (5, '07:30', '19:30'),
+       (6, '07:30', '19:30')
+     ) as defaults(weekday, open_time, close_time)
+     on conflict (branch_id, weekday) do nothing`,
+    [branchId]
+  );
+}
+
+function isRealDate(value: string) {
+  const [year, month, day] = value.split("-").map(Number);
+  const parsed = new Date(Date.UTC(year, month - 1, day));
+  return parsed.getUTCFullYear() === year && parsed.getUTCMonth() + 1 === month && parsed.getUTCDate() === day;
+}
+
+async function loadBusinessHoursForRange(branchId: string, range: { from: string; to: string }) {
+  await ensureBranchBusinessHours(db, branchId);
+  const [manualHolidays, weeklyHours, exceptions] = await Promise.all([
+    db.query<ManualHolidayRow>(
+      `select id, holiday_date::text as holiday_date, name, kind,
+              substring(close_at::text from 1 for 5) as close_at, source, active
+       from schedule_holidays
+       where branch_id = $1 and holiday_date between $2 and $3 and active = true
+       order by holiday_date`,
+      [branchId, range.from, range.to]
+    ),
+    db.query<BusinessHourRow>(
+      `select weekday, substring(open_time::text from 1 for 5) as open_time,
+              substring(close_time::text from 1 for 5) as close_time, active
+       from branch_business_hours where branch_id = $1 order by weekday`,
+      [branchId]
+    ),
+    db.query<BusinessHourExceptionRow>(
+      `select business_date::text as business_date,
+              substring(open_time::text from 1 for 5) as open_time,
+              substring(close_time::text from 1 for 5) as close_time, active
+       from branch_business_hour_exceptions
+       where branch_id = $1 and business_date between $2 and $3`,
+      [branchId, range.from, range.to]
+    )
+  ]);
+  const holidayMap = scheduleHolidayMap(range, manualHolidays.rows);
+  const hoursByWeekday = new Map(weeklyHours.rows.map((row) => [row.weekday, row]));
+  const exceptionsByDate = new Map(exceptions.rows.map((row) => [row.business_date, row]));
+  const businessHours = datesBetween(range.from, range.to).map((date) => {
+    const weekly = hoursByWeekday.get(weekdayNumber(date));
+    const holiday = holidayMap.get(date);
+    const exception = exceptionsByDate.get(date);
+    const closedByHoliday = holiday?.kind === "closure";
+    const active = !closedByHoliday && (exception ? exception.active : Boolean(weekly?.active));
+    return {
+      date,
+      weekday: weekdayLabel(date),
+      openTime: active ? exception?.open_time ?? weekly?.open_time ?? null : null,
+      closeTime: active ? exception?.close_time ?? holiday?.closesAt ?? weekly?.close_time ?? null : null,
+      active,
+      isException: Boolean(exception)
+    };
+  });
+  return { holidayMap, businessHours };
 }
 
 async function upsertEmployee(queryable: Queryable, organizationId: string, employee: ParsedEmployee) {
@@ -1942,7 +2022,7 @@ function scheduleRotationWeek(date: string) {
 
 function scheduleHolidayMap(range: { from: string; to: string }, manualHolidays: ManualHolidayRow[]) {
   const holidays = new Map<string, ScheduleHoliday>();
-  for (const date of daysBetween(range)) {
+  for (const date of datesBetween(range.from, range.to)) {
     const nationalHoliday = argentinaNationalHoliday(date);
     if (nationalHoliday) {
       holidays.set(date, {

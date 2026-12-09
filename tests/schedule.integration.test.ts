@@ -53,6 +53,7 @@ test("turnos: alta, edicion, reasignacion, conflicto, auditoria y persistencia",
     return { response, body };
   };
 
+  try {
   const suffix = randomUUID().slice(0, 8);
   const employeeA = await request("/api/schedule/employees", {
     method: "POST",
@@ -90,6 +91,7 @@ test("turnos: alta, edicion, reasignacion, conflicto, auditoria y persistencia",
   });
   assert.equal(customHours.response.status, 200);
   const updatedHours = await request(`/api/schedule/business-hours?date=${date}`);
+  assert.equal(updatedHours.body.date, date);
   assert.equal(updatedHours.body.openTime, "09:15");
   assert.equal(updatedHours.body.closeTime, "13:45");
   assert.equal(updatedHours.body.isException, true);
@@ -247,7 +249,9 @@ test("turnos: alta, edicion, reasignacion, conflicto, auditoria y persistencia",
   });
   assert.equal(historicalAttempt.response.status, 409);
 
-  await close(server);
+  } finally {
+    await close(server);
+  }
 });
 
 function shiftPayload(employeeId: string, date: string, startTime: string, endTime: string) {

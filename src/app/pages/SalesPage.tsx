@@ -15,6 +15,8 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { api, type SalesDocument, type SalesSummary } from "../api";
+import { useBranchScope } from "../branchScope";
+import { ticketsPerOperatingHour, type BusinessHoursDay } from "../businessHours";
 import { SalesSectionTabs } from "../components/SalesSectionTabs";
 import { useDulceHoraImportJob } from "../dulceHoraImportJob";
 import { downloadSalesPdf } from "../reportPdf";
@@ -48,6 +50,7 @@ const emptyCorporateSaleForm = (): CorporateSaleForm => ({
 
 export function SalesPage() {
   const queryClient = useQueryClient();
+  const branchScope = useBranchScope();
   const importJob = useDulceHoraImportJob();
   const {
     mode,
@@ -72,6 +75,11 @@ export function SalesPage() {
   const sales = useQuery({
     queryKey: ["sales-documents", effectiveFrom, effectiveTo],
     queryFn: () => api<SalesResponse>(`/api/sales/documents${recordsQuery}`)
+  });
+  const businessHours = useQuery({
+    queryKey: ["business-hours", selectedDate],
+    queryFn: () => api<BusinessHoursDay>(`/api/schedule/business-hours?date=${selectedDate}`),
+    enabled: mode === "day" && !branchScope.consolidated
   });
   const createCorporateSale = useMutation({
     mutationFn: (payload: unknown) =>
@@ -104,7 +112,7 @@ export function SalesPage() {
   const syncRunningForDate = Boolean(selectedImport?.active);
   const itemDetailNote =
     detailHydration.coverage < 0.99 ? `Detalle productos ${Math.round(detailHydration.coverage * 100)}%` : undefined;
-  const ticketsPerHour = isDayMode ? ticketsPerOperatingHour(selectedDate, stats?.tickets ?? 0) : null;
+  const ticketsPerHour = isDayMode ? ticketsPerOperatingHour(selectedDate, stats?.tickets ?? 0, businessHours.data) : null;
   useAutoDailyDulceHoraSync({
     date: selectedDate,
     enabled:
@@ -190,7 +198,9 @@ export function SalesPage() {
         <Kpi
           icon={Clock3}
           label={isDayMode ? "Tickets por hora" : "Tickets prom. por dia"}
-          value={formatNumber(ticketsPerHour ?? averageTicketsPerDay(effectiveFrom, effectiveTo, stats?.tickets ?? 0))}
+          value={isDayMode
+            ? ticketsPerHour === null ? "—" : formatNumber(ticketsPerHour)
+            : formatNumber(averageTicketsPerDay(effectiveFrom, effectiveTo, stats?.tickets ?? 0))}
           tone="amber"
           note={isDayMode ? "segun horario de atencion" : undefined}
         />
@@ -616,45 +626,9 @@ function formatNumber(value: number) {
   }).format(value);
 }
 
-function ticketsPerOperatingHour(value: string, tickets: number) {
-  const elapsed = operatingHoursElapsed(value);
-  return elapsed > 0 ? tickets / elapsed : 0;
-}
-
 function averageTicketsPerDay(from: string, to: string, tickets: number) {
   const days = Math.max(1, daysBetween(from, to));
   return tickets / days;
-}
-
-function operatingHoursElapsed(value: string) {
-  const { open, close } = businessHoursForDate(value);
-  const todayValue = today();
-  if (value > todayValue) return 0;
-  if (value < todayValue) return Math.max(0, (close - open) / 60);
-
-  const now = currentArgentinaMinutes();
-  const current = Math.min(close, Math.max(open, now));
-  return Math.max(0, (current - open) / 60);
-}
-
-function businessHoursForDate(value: string) {
-  const [year, month, day] = value.split("-").map(Number);
-  const date = new Date(year, month - 1, day);
-  const weekday = date.getDay();
-  if (weekday === 0) return { open: 8 * 60, close: 19 * 60 };
-  return { open: 7 * 60 + 30, close: 19 * 60 + 30 };
-}
-
-function currentArgentinaMinutes() {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: "America/Argentina/Buenos_Aires",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false
-  }).formatToParts(new Date());
-  const hour = Number(parts.find((part) => part.type === "hour")?.value ?? 0);
-  const minute = Number(parts.find((part) => part.type === "minute")?.value ?? 0);
-  return (hour % 24) * 60 + minute;
 }
 
 function daysBetween(from: string, to: string) {

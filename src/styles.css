@@ -1743,7 +1743,7 @@ a {
 
 .schedule-view-tabs {
   display: inline-grid;
-  grid-template-columns: repeat(3, minmax(0, auto));
+  grid-template-columns: repeat(4, minmax(0, auto));
   width: max-content;
   max-width: 100%;
   padding: 4px;
@@ -1766,6 +1766,25 @@ a {
   background: var(--red);
   color: #fff;
   box-shadow: 0 4px 12px rgba(201, 18, 34, 0.18);
+}
+
+.business-hours-panel .table-heading h2 { display: flex; align-items: center; gap: 8px; }
+.business-hours-panel .table-heading p { margin: 4px 0 0; }
+.business-hours-form { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto; gap: 12px; align-items: end; margin-top: 18px; }
+.business-hours-form label:not(.checkbox-label) { display: grid; gap: 6px; font-weight: 700; }
+.business-hours-form input[type="date"], .business-hours-form input[type="time"] { width: 100%; min-width: 0; min-height: 42px; border: 1px solid var(--line); border-radius: 6px; padding: 8px; background: #fff; }
+.business-hours-closed { min-height: 42px; white-space: nowrap; }
+.business-hours-actions { display: flex; flex-wrap: wrap; gap: 8px; grid-column: 1 / -1; }
+.business-hours-current { margin: 14px 0; }
+.business-hours-list { display: grid; gap: 8px; margin-top: 16px; }
+.business-hours-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto auto; gap: 12px; align-items: center; padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; }
+
+@media (max-width: 720px) {
+  .business-hours-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .business-hours-form label:first-child, .business-hours-closed, .business-hours-actions { grid-column: 1 / -1; }
+  .business-hours-row { grid-template-columns: minmax(0, 1fr) auto auto; }
+  .business-hours-row span { grid-column: 1 / -1; grid-row: 2; }
+  .business-hours-row .secondary-button { grid-column: 3; grid-row: 1; }
 }
 
 .schedule-day-head > div {
@@ -3588,7 +3607,7 @@ a {
 
   .schedule-view-tabs {
     width: 100%;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .schedule-view-tabs button {

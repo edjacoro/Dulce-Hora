@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { api, type ScheduleChangesResponse, type ScheduleChangeValue, type ScheduleResponse, type ScheduleShift } from "../api";
+import { useBranchScope } from "../branchScope";
 import { ShiftEditorModal, type ShiftEditorValue } from "../components/ShiftEditorModal";
 import { EmployeeFilters, ScheduleWeekView } from "../components/ScheduleWeekView";
 import { downloadSchedulePdf, downloadScheduleWeekPdf } from "../reportPdf";
@@ -74,8 +75,9 @@ const emptyHoliday = (month?: string): HolidayForm => ({
 
 export function SchedulePage() {
   const queryClient = useQueryClient();
+  const branchScope = useBranchScope();
   const [month, setMonth] = useState(() => today().slice(0, 7));
-  const [activeView, setActiveView] = useState<"month" | "week" | "changes">("month");
+  const [activeView, setActiveView] = useState<"month" | "week" | "hours" | "changes">("month");
   const [weekAnchor, setWeekAnchor] = useState(() => startOfWeek(today()));
   const [hiddenEmployeeIds, setHiddenEmployeeIds] = useState<string[]>([]);
   const [editorOpen, setEditorOpen] = useState(false);
@@ -173,6 +175,27 @@ export function SchedulePage() {
   const deleteHoliday = useMutation({
     mutationFn: (id: string) => api<{ ok: true }>(`/api/schedule/holidays/${id}`, { method: "DELETE" }),
     onSuccess: async () => queryClient.invalidateQueries({ queryKey: ["schedule", month] })
+  });
+
+  const saveBusinessHours = useMutation({
+    mutationFn: (payload: { date: string; openTime: string | null; closeTime: string | null; active: boolean }) =>
+      api<{ ok: true }>("/api/schedule/business-hours", { method: "PUT", body: JSON.stringify(payload) }),
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["schedule"] }),
+        queryClient.invalidateQueries({ queryKey: ["business-hours"] })
+      ]);
+    }
+  });
+
+  const restoreBusinessHours = useMutation({
+    mutationFn: (date: string) => api<{ ok: true }>(`/api/schedule/business-hours/${date}`, { method: "DELETE" }),
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["schedule"] }),
+        queryClient.invalidateQueries({ queryKey: ["business-hours"] })
+      ]);
+    }
   });
 
   const data = schedule.data;
@@ -295,6 +318,9 @@ export function SchedulePage() {
         </button>
         <button className={activeView === "week" ? "active" : ""} onClick={() => setActiveView("week")} role="tab" type="button">
           Grilla semanal
+        </button>
+        <button className={activeView === "hours" ? "active" : ""} onClick={() => setActiveView("hours")} role="tab" type="button">
+          Horario de atención
         </button>
         <button className={activeView === "changes" ? "active" : ""} onClick={() => setActiveView("changes")} role="tab" type="button">
           Cambios aprobados
@@ -559,6 +585,24 @@ export function SchedulePage() {
         <ScheduleChangesPanel response={changes.data} loading={changes.isLoading} error={changes.error?.message ?? null} />
       ) : null}
 
+      {activeView === "hours" ? (
+        branchScope.consolidated ? (
+          <section className="content-band"><p className="muted-text">Selecciona una sucursal para editar sus horarios.</p></section>
+        ) : (
+          <BusinessHoursPanel
+            key={month}
+            month={month}
+            data={data}
+            loading={schedule.isLoading}
+            saving={saveBusinessHours.isPending}
+            restoring={restoreBusinessHours.isPending}
+            error={saveBusinessHours.error?.message ?? restoreBusinessHours.error?.message ?? schedule.error?.message ?? null}
+            onSave={(payload) => saveBusinessHours.mutateAsync(payload)}
+            onRestore={(date) => restoreBusinessHours.mutateAsync(date)}
+          />
+        )
+      ) : null}
+
       <ShiftEditorModal
         open={editorOpen}
         value={shiftForm}
@@ -574,6 +618,93 @@ export function SchedulePage() {
           if (shiftForm.id) deleteShift.mutate(shiftForm.id);
         }}
       />
+    </section>
+  );
+}
+
+function BusinessHoursPanel({ month, data, loading, saving, restoring, error, onSave, onRestore }: {
+  month: string;
+  data: ScheduleResponse | undefined;
+  loading: boolean;
+  saving: boolean;
+  restoring: boolean;
+  error: string | null;
+  onSave: (value: { date: string; openTime: string | null; closeTime: string | null; active: boolean }) => Promise<unknown>;
+  onRestore: (date: string) => Promise<unknown>;
+}) {
+  const [date, setDate] = useState(() => month === today().slice(0, 7) ? today() : `${month}-01`);
+  const [draft, setDraft] = useState<{ date: string; openTime: string; closeTime: string; active: boolean } | null>(null);
+  const selected = data?.businessHours.find((row) => row.date === date);
+  const exceptions = data?.businessHours.filter((row) => row.isException) ?? [];
+  const current = draft?.date === date ? draft : {
+    date,
+    openTime: selected?.openTime ?? "",
+    closeTime: selected?.closeTime ?? "",
+    active: selected?.active ?? true
+  };
+  const change = (patch: Partial<typeof current>) => setDraft({ ...current, ...patch });
+
+  return (
+    <section className="content-band business-hours-panel">
+      <div className="table-heading">
+        <div>
+          <h2><Clock3 size={18} aria-hidden="true" /> Horario de atención por día</h2>
+          <p className="muted-text">Cada cambio se aplica solo a esa fecha y sucursal. Los turnos de empleados no se modifican.</p>
+        </div>
+        <span className="period-chip">{exceptions.length} excepciones</span>
+      </div>
+      <form className="business-hours-form" onSubmit={(event) => {
+        event.preventDefault();
+        void onSave({ date, active: current.active, openTime: current.active ? current.openTime : null,
+          closeTime: current.active ? current.closeTime : null }).then(() => setDraft(null)).catch(() => {});
+      }}>
+        <label>Fecha
+          <input type="date" min={data?.range.from ?? `${month}-01`} max={data?.range.to} value={date}
+            onChange={(event) => { setDate(event.target.value); setDraft(null); }} required />
+        </label>
+        <label>Apertura
+          <input type="time" value={current.openTime} onChange={(event) => change({ openTime: event.target.value })} disabled={!current.active} required={current.active} />
+        </label>
+        <label>Cierre
+          <input type="time" value={current.closeTime} onChange={(event) => change({ closeTime: event.target.value })} disabled={!current.active} required={current.active} />
+        </label>
+        <label className="checkbox-label business-hours-closed">
+          <input type="checkbox" checked={!current.active} onChange={(event) => change({ active: !event.target.checked })} /> Local cerrado
+        </label>
+        <div className="business-hours-actions">
+          <button className="primary-button" type="submit" disabled={saving || loading || !selected || (current.active && (!current.openTime || !current.closeTime || current.openTime >= current.closeTime))}>
+            Guardar horario
+          </button>
+          {selected?.isException ? (
+            <button className="secondary-button" type="button" disabled={restoring} onClick={() => {
+              void onRestore(date).then(() => setDraft(null)).catch(() => {});
+            }}>
+              Restablecer habitual
+            </button>
+          ) : null}
+        </div>
+      </form>
+      {selected ? <p className="muted-text business-hours-current">
+        Horario guardado para {shortDate(date)}: {selected.active ? `${selected.openTime} a ${selected.closeTime}` : "cerrado"}
+        {selected.isException ? " (excepción)" : " (habitual)"}
+      </p> : null}
+      {error ? <p className="form-error">{error}</p> : null}
+      <div className="business-hours-list">
+        {exceptions.length ? exceptions.map((row) => (
+          <div className="business-hours-row" key={row.date}>
+            <strong>{shortDate(row.date)}</strong>
+            <span>{row.active ? `${row.openTime} a ${row.closeTime}` : "Local cerrado"}</span>
+            <button className="icon-only-button" type="button" aria-label={`Editar horario del ${shortDate(row.date)}`} onClick={() => { setDate(row.date); setDraft(null); }}>
+              <Pencil size={16} aria-hidden="true" />
+            </button>
+            <button className="secondary-button compact" type="button" disabled={restoring} onClick={() => {
+              void onRestore(row.date).then(() => setDraft(null)).catch(() => {});
+            }}>
+              Restablecer
+            </button>
+          </div>
+        )) : <div className="dashed-empty">Sin horarios excepcionales este mes.</div>}
+      </div>
     </section>
   );
 }

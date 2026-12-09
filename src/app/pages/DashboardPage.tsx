@@ -14,6 +14,7 @@ import {
 import { Link } from "react-router-dom";
 import { api, type DashboardOverview, type FinanceDashboard, type MeResponse, type SalesSummary } from "../api";
 import { useBranchScope } from "../branchScope";
+import { ticketsPerOperatingHour, type BusinessHoursDay } from "../businessHours";
 
 export function DashboardPage() {
   const branchScope = useBranchScope();
@@ -31,6 +32,11 @@ export function DashboardPage() {
     queryKey: ["sales-summary", day, day],
     queryFn: () => api<SalesSummary>(`/api/sales/summary?from=${day}&to=${day}`)
   });
+  const businessHours = useQuery({
+    queryKey: ["business-hours", day],
+    queryFn: () => api<BusinessHoursDay>(`/api/schedule/business-hours?date=${day}`),
+    enabled: !branchScope.consolidated
+  });
   const finance = useQuery({
     queryKey: ["finance-dashboard", month, day],
     queryFn: () => api<FinanceDashboard>(`/api/finance/dashboard?month=${month}&date=${day}`)
@@ -39,7 +45,7 @@ export function DashboardPage() {
   const counts = overview.data?.counts;
   const user = me.data?.user;
   const daySummary = todaySales.data?.summary;
-  const ticketsPerHour = ticketsPerOperatingHour(day, daySummary?.tickets ?? 0);
+  const ticketsPerHour = ticketsPerOperatingHour(day, daySummary?.tickets ?? 0, businessHours.data);
   const projection = finance.data?.summary.projection ?? 0;
 
   return (
@@ -59,7 +65,7 @@ export function DashboardPage() {
 
       <div className="kpi-grid dashboard-priority-grid">
         <Kpi icon={BadgeDollarSign} label="Venta hoy" value={formatCurrency(daySummary?.netSales ?? 0)} tone="red" />
-        <Kpi icon={Clock3} label="Tickets por hora" value={formatNumber(ticketsPerHour)} tone="blue" />
+        <Kpi icon={Clock3} label="Tickets por hora" value={ticketsPerHour === null ? "—" : formatNumber(ticketsPerHour)} tone="blue" />
         <Kpi icon={Database} label="Comprobantes hoy" value={daySummary?.documents ?? 0} tone="slate" />
         <Kpi icon={BarChart3} label="Ticket promedio" value={formatCurrency(daySummary?.averageTicket ?? 0)} tone="green" />
         <Kpi icon={TrendingUp} label="Proyeccion mes" value={formatCurrency(projection)} tone="amber" />
@@ -164,40 +170,6 @@ function longDate(value: string) {
     month: "long",
     year: "numeric"
   }).format(new Date(year, month - 1, day));
-}
-
-function ticketsPerOperatingHour(value: string, tickets: number) {
-  const elapsed = operatingHoursElapsed(value);
-  return elapsed > 0 ? tickets / elapsed : 0;
-}
-
-function operatingHoursElapsed(value: string) {
-  const { open, close } = businessHoursForDate(value);
-  const todayValue = today();
-  if (value > todayValue) return 0;
-  if (value < todayValue) return Math.max(0, (close - open) / 60);
-
-  const now = currentArgentinaMinutes();
-  const current = Math.min(close, Math.max(open, now));
-  return Math.max(0, (current - open) / 60);
-}
-
-function businessHoursForDate(value: string) {
-  const [year, month, day] = value.split("-").map(Number);
-  const date = new Date(year, month - 1, day);
-  return date.getDay() === 0 ? { open: 8 * 60, close: 19 * 60 } : { open: 7 * 60 + 30, close: 19 * 60 + 30 };
-}
-
-function currentArgentinaMinutes() {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: "America/Argentina/Buenos_Aires",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false
-  }).formatToParts(new Date());
-  const hour = Number(parts.find((part) => part.type === "hour")?.value ?? 0);
-  const minute = Number(parts.find((part) => part.type === "minute")?.value ?? 0);
-  return (hour % 24) * 60 + minute;
 }
 
 function formatCurrency(value: number) {

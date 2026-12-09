@@ -803,6 +803,7 @@ export type ScheduleResponse = {
     openTime: string | null;
     closeTime: string | null;
     active: boolean;
+    isException: boolean;
   }>;
   summary: {
     employees: number;
