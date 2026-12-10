@@ -434,7 +434,7 @@ app.get("/api/dashboard/overview", requireAuth, async (req, res) => {
     expenses: string;
   }>(
     `select
-      (select count(*)::text from branches where organization_id = $1) as branches,
+      (select count(*)::text from branches where organization_id = $1 and active = true) as branches,
       (select count(*)::text from users where organization_id = $1) as users,
       (select count(*)::text from sales_documents sd join branches b on b.id = sd.branch_id where b.organization_id = $1 ${branchClause}) as sales_documents,
       (select count(*)::text from sale_items si join sales_documents sd on sd.id = si.sales_document_id join branches b on b.id = sd.branch_id where b.organization_id = $1 ${branchClause}) as sale_items,

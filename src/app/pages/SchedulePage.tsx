@@ -77,6 +77,7 @@ export function SchedulePage() {
   const queryClient = useQueryClient();
   const branchScope = useBranchScope();
   const [month, setMonth] = useState(() => today().slice(0, 7));
+  const [businessHoursDate, setBusinessHoursDate] = useState(today);
   const [activeView, setActiveView] = useState<"month" | "week" | "hours" | "changes">("month");
   const [weekAnchor, setWeekAnchor] = useState(() => startOfWeek(today()));
   const [hiddenEmployeeIds, setHiddenEmployeeIds] = useState<string[]>([]);
@@ -299,7 +300,12 @@ export function SchedulePage() {
               PDF mensual
             </button>
           ) : null}
-          {activeView !== "week" ? <MonthControls month={month} onMonth={setMonth} /> : null}
+          {activeView !== "week" ? <MonthControls month={month} onMonth={(value) => {
+            setMonth(value);
+            if (activeView === "hours") {
+              setBusinessHoursDate((current) => current.slice(0, 7) === value ? current : `${value}-01`);
+            }
+          }} /> : null}
         </div>
       </div>
 
@@ -319,7 +325,10 @@ export function SchedulePage() {
         <button className={activeView === "week" ? "active" : ""} onClick={() => setActiveView("week")} role="tab" type="button">
           Grilla semanal
         </button>
-        <button className={activeView === "hours" ? "active" : ""} onClick={() => setActiveView("hours")} role="tab" type="button">
+        <button className={activeView === "hours" ? "active" : ""} onClick={() => {
+          setBusinessHoursDate((current) => current.slice(0, 7) === month ? current : `${month}-01`);
+          setActiveView("hours");
+        }} role="tab" type="button">
           Horario de atención
         </button>
         <button className={activeView === "changes" ? "active" : ""} onClick={() => setActiveView("changes")} role="tab" type="button">
@@ -590,8 +599,11 @@ export function SchedulePage() {
           <section className="content-band"><p className="muted-text">Selecciona una sucursal para editar sus horarios.</p></section>
         ) : (
           <BusinessHoursPanel
-            key={month}
-            month={month}
+            date={businessHoursDate}
+            onDate={(value) => {
+              setBusinessHoursDate(value);
+              if (/^\d{4}-\d{2}-\d{2}$/.test(value)) setMonth(value.slice(0, 7));
+            }}
             data={data}
             loading={schedule.isLoading}
             saving={saveBusinessHours.isPending}
@@ -622,8 +634,9 @@ export function SchedulePage() {
   );
 }
 
-function BusinessHoursPanel({ month, data, loading, saving, restoring, error, onSave, onRestore }: {
-  month: string;
+function BusinessHoursPanel({ date, onDate, data, loading, saving, restoring, error, onSave, onRestore }: {
+  date: string;
+  onDate: (date: string) => void;
   data: ScheduleResponse | undefined;
   loading: boolean;
   saving: boolean;
@@ -632,7 +645,6 @@ function BusinessHoursPanel({ month, data, loading, saving, restoring, error, on
   onSave: (value: { date: string; openTime: string | null; closeTime: string | null; active: boolean }) => Promise<unknown>;
   onRestore: (date: string) => Promise<unknown>;
 }) {
-  const [date, setDate] = useState(() => month === today().slice(0, 7) ? today() : `${month}-01`);
   const [draft, setDraft] = useState<{ date: string; openTime: string; closeTime: string; active: boolean } | null>(null);
   const selected = data?.businessHours.find((row) => row.date === date);
   const exceptions = data?.businessHours.filter((row) => row.isException) ?? [];
@@ -659,8 +671,8 @@ function BusinessHoursPanel({ month, data, loading, saving, restoring, error, on
           closeTime: current.active ? current.closeTime : null }).then(() => setDraft(null)).catch(() => {});
       }}>
         <label>Fecha
-          <input type="date" min={data?.range.from ?? `${month}-01`} max={data?.range.to} value={date}
-            onChange={(event) => { setDate(event.target.value); setDraft(null); }} required />
+          <input type="date" value={date}
+            onChange={(event) => { onDate(event.target.value); setDraft(null); }} required />
         </label>
         <label>Apertura
           <input type="time" value={current.openTime} onChange={(event) => change({ openTime: event.target.value })} disabled={!current.active} required={current.active} />
@@ -694,7 +706,7 @@ function BusinessHoursPanel({ month, data, loading, saving, restoring, error, on
           <div className="business-hours-row" key={row.date}>
             <strong>{shortDate(row.date)}</strong>
             <span>{row.active ? `${row.openTime} a ${row.closeTime}` : "Local cerrado"}</span>
-            <button className="icon-only-button" type="button" aria-label={`Editar horario del ${shortDate(row.date)}`} onClick={() => { setDate(row.date); setDraft(null); }}>
+            <button className="icon-only-button" type="button" aria-label={`Editar horario del ${shortDate(row.date)}`} onClick={() => { onDate(row.date); setDraft(null); }}>
               <Pencil size={16} aria-hidden="true" />
             </button>
             <button className="secondary-button compact" type="button" disabled={restoring} onClick={() => {

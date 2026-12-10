@@ -321,7 +321,7 @@ function BranchScopeLabel({ currency }: { currency: string }) {
 }
 
 function BranchScopeSelector() {
-  const { branchId, branches, setBranchId } = useBranchScope();
+  const { branchId, branches, pendingBranches, setBranchId } = useBranchScope();
   return (
     <label className="branch-scope-selector">
       <span>Sucursal</span>
@@ -329,7 +329,12 @@ function BranchScopeSelector() {
         {branches.map((branch) => (
           <option key={branch.id} value={branch.id}>{formatBranchName(branch.name)}</option>
         ))}
-        {branches.length < 2 ? <option value="pending" disabled>Segunda sucursal - pendiente</option> : null}
+        {pendingBranches.map((branch) => (
+          <option key={branch.id} value={`pending-${branch.id}`} disabled>
+            {formatBranchName(branch.name)} - {branch.address ?? "Dirección pendiente"} (pendiente)
+          </option>
+        ))}
+        {branches.length < 2 && pendingBranches.length === 0 ? <option value="pending" disabled>Segunda sucursal - pendiente</option> : null}
         <option value="all">Consolidado</option>
       </select>
     </label>

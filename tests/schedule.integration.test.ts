@@ -23,6 +23,12 @@ test("turnos: alta, edicion, reasignacion, conflicto, auditoria y persistencia",
 
   const organization = await db.query<{ id: string }>("select id from organizations order by created_at limit 1");
   assert.ok(organization.rows[0]?.id);
+  const pendingBranch = await db.query<{ name: string; address: string; active: boolean }>(
+    "select name, address, active from branches where organization_id = $1 and name = 'Nahuel Huapi'",
+    [organization.rows[0].id]
+  );
+  assert.equal(pendingBranch.rows[0]?.address, "Nahuel Huapi 4240");
+  assert.equal(pendingBranch.rows[0]?.active, false);
 
   const ownerId = randomUUID();
   const email = `schedule-owner-${randomUUID()}@example.com`;
@@ -52,6 +58,9 @@ test("turnos: alta, edicion, reasignacion, conflicto, auditoria y persistencia",
     const body = (await response.json()) as Record<string, any>;
     return { response, body };
   };
+
+  const overview = await request("/api/dashboard/overview");
+  assert.equal(overview.body.counts.branches, 1);
 
   try {
   const suffix = randomUUID().slice(0, 8);
@@ -248,6 +257,19 @@ test("turnos: alta, edicion, reasignacion, conflicto, auditoria y persistencia",
     body: JSON.stringify(shiftPayload(employeeA.body.id, historical, "09:00", "10:00"))
   });
   assert.equal(historicalAttempt.response.status, 409);
+
+  const historicalHours = await request("/api/schedule/business-hours", {
+    method: "PUT",
+    body: JSON.stringify({ date: historical, active: true, openTime: "09:15", closeTime: "13:45" })
+  });
+  assert.equal(historicalHours.response.status, 200);
+  const historicalSchedule = await request(`/api/schedule?month=${historical.slice(0, 7)}`);
+  const pastDay = historicalSchedule.body.businessHours.find((row: any) => row.date === historical);
+  assert.equal(pastDay.openTime, "09:15");
+  assert.equal(pastDay.closeTime, "13:45");
+  assert.equal(pastDay.isException, true);
+  assert.equal((await request(`/api/schedule/business-hours/${historical}`, { method: "DELETE" })).response.status, 200);
+  assert.equal((await request(`/api/schedule/business-hours?date=${historical}`)).body.isException, false);
 
   } finally {
     await close(server);

@@ -4,7 +4,7 @@ import { api } from "../api";
 
 type SettingsResponse = {
   users: Array<{ id: string; name: string; email: string; role: string; active: boolean; avatar_url: string | null }>;
-  branches: Array<{ id: string; name: string; address: string | null; external_code: string | null }>;
+  branches: Array<{ id: string; name: string; address: string | null; external_code: string | null; active: boolean }>;
   categories: Array<{ id: string; name: string; target_margin: string | null; active: boolean }>;
   expenseCategories: Array<{ id: string; name: string; pnl_group: string }>;
   auditLogs: Array<{ action: string; entity: string; entity_id: string; created_at: string }>;
@@ -21,7 +21,7 @@ export function SettingsPage() {
       <div className="page-heading">
         <div>
           <h1>Ajustes</h1>
-          <p>Base local inicial</p>
+          <p>Sucursales y configuración</p>
         </div>
       </div>
 
@@ -30,7 +30,8 @@ export function SettingsPage() {
           {settings.data?.branches.map((branch) => (
             <div className="list-row" key={branch.id}>
               <strong>{branch.name}</strong>
-              <span>{branch.external_code ?? "Sin codigo externo"}</span>
+              <span>{branch.address ?? "Dirección pendiente"}</span>
+              <span>{branch.active ? "Activa" : "Pendiente de activar"}</span>
             </div>
           ))}
         </Panel>

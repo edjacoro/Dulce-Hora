@@ -17,6 +17,7 @@ type BranchScopeValue = {
   branchName: string;
   consolidated: boolean;
   branches: Branch[];
+  pendingBranches: Branch[];
   setBranchId: (branchId: string) => void;
 };
 
@@ -25,6 +26,7 @@ const BranchScopeContext = createContext<BranchScopeValue | null>(null);
 export function BranchScopeProvider({ branches, children }: { branches: Branch[]; children: ReactNode }) {
   const queryClient = useQueryClient();
   const activeBranches = useMemo(() => branches.filter((branch) => branch.active), [branches]);
+  const pendingBranches = useMemo(() => branches.filter((branch) => !branch.active), [branches]);
   const defaultBranchId = activeBranches[0]?.id ?? "all";
   const [branchId, setBranchIdState] = useState(() => {
     const initial = defaultBranchId;
@@ -53,9 +55,10 @@ export function BranchScopeProvider({ branches, children }: { branches: Branch[]
       branchName: effectiveBranchId === "all" ? "Consolidado" : formatBranchName(selected?.name),
       consolidated: effectiveBranchId === "all",
       branches: activeBranches,
+      pendingBranches,
       setBranchId
     }),
-    [activeBranches, effectiveBranchId, selected, setBranchId]
+    [activeBranches, effectiveBranchId, pendingBranches, selected, setBranchId]
   );
 
   return <BranchScopeContext.Provider value={value}>{children}</BranchScopeContext.Provider>;
