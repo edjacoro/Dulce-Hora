@@ -7,6 +7,7 @@ import {
   Clock3,
   Download,
   FileSpreadsheet,
+  AlertTriangle,
   Pencil,
   Plus,
   Trash2,
@@ -19,6 +20,7 @@ import { useBranchScope } from "../branchScope";
 import { ShiftEditorModal, type ShiftEditorValue } from "../components/ShiftEditorModal";
 import { EmployeeFilters, ScheduleWeekView } from "../components/ScheduleWeekView";
 import { downloadSchedulePdf, downloadScheduleWeekPdf } from "../reportPdf";
+import { shiftsAfterClosing } from "../scheduleAlerts";
 
 type EmployeeForm = {
   id: string;
@@ -477,6 +479,11 @@ export function SchedulePage() {
             }}
             onDelete={(id) => deleteHoliday.mutate(id)}
             onReset={() => setHolidayForm(emptyHoliday(month))}
+            onEditBusinessHours={(date) => {
+              setBusinessHoursDate(date);
+              setMonth(date.slice(0, 7));
+              setActiveView("hours");
+            }}
           />
         </section>
 
@@ -647,6 +654,8 @@ function BusinessHoursPanel({ date, onDate, data, loading, saving, restoring, er
 }) {
   const [draft, setDraft] = useState<{ date: string; openTime: string; closeTime: string; active: boolean } | null>(null);
   const selected = data?.businessHours.find((row) => row.date === date);
+  const holiday = data?.holidays.find((row) => row.date === date);
+  const manualClosure = holiday?.kind === "closure";
   const exceptions = data?.businessHours.filter((row) => row.isException) ?? [];
   const current = draft?.date === date ? draft : {
     date,
@@ -655,6 +664,11 @@ function BusinessHoursPanel({ date, onDate, data, loading, saving, restoring, er
     active: selected?.active ?? true
   };
   const change = (patch: Partial<typeof current>) => setDraft({ ...current, ...patch });
+  const conflicts = data ? shiftsAfterClosing(data.shifts, {
+    date,
+    active: current.active,
+    closeTime: current.active ? current.closeTime : null
+  }) : [];
 
   return (
     <section className="content-band business-hours-panel">
@@ -665,6 +679,16 @@ function BusinessHoursPanel({ date, onDate, data, loading, saving, restoring, er
         </div>
         <span className="period-chip">{exceptions.length} excepciones</span>
       </div>
+      {data?.holidays.length ? (
+        <div className="business-hours-holidays" aria-label="Feriados del mes">
+          <span>Feriados</span>
+          {data.holidays.map((row) => (
+            <button className={row.date === date ? "active" : ""} key={row.date} onClick={() => { onDate(row.date); setDraft(null); }} type="button">
+              {shortDate(row.date)} · {row.name}
+            </button>
+          ))}
+        </div>
+      ) : null}
       <form className="business-hours-form" onSubmit={(event) => {
         event.preventDefault();
         void onSave({ date, active: current.active, openTime: current.active ? current.openTime : null,
@@ -684,7 +708,7 @@ function BusinessHoursPanel({ date, onDate, data, loading, saving, restoring, er
           <input type="checkbox" checked={!current.active} onChange={(event) => change({ active: !event.target.checked })} /> Local cerrado
         </label>
         <div className="business-hours-actions">
-          <button className="primary-button" type="submit" disabled={saving || loading || !selected || (current.active && (!current.openTime || !current.closeTime || current.openTime >= current.closeTime))}>
+          <button className="primary-button" type="submit" disabled={saving || loading || !selected || manualClosure || (current.active && (!current.openTime || !current.closeTime || current.openTime >= current.closeTime))}>
             Guardar horario
           </button>
           {selected?.isException ? (
@@ -698,8 +722,18 @@ function BusinessHoursPanel({ date, onDate, data, loading, saving, restoring, er
       </form>
       {selected ? <p className="muted-text business-hours-current">
         Horario guardado para {shortDate(date)}: {selected.active ? `${selected.openTime} a ${selected.closeTime}` : "cerrado"}
-        {selected.isException ? " (excepción)" : " (habitual)"}
+        {selected.isException ? " (excepción)" : holiday ? ` (${holiday.name})` : " (habitual)"}
       </p> : null}
+      {manualClosure ? <p className="form-error">Esta fecha tiene un cierre manual. Para volver a abrirla, eliminá primero ese cierre en Feriados contemplados de la vista mensual.</p> : null}
+      {conflicts.length ? (
+        <div className="business-hours-alert" role="alert">
+          <AlertTriangle size={19} aria-hidden="true" />
+          <div>
+            <strong>{current.active ? `Hay ${conflicts.length} turno${conflicts.length === 1 ? "" : "s"} después del cierre ${current.closeTime}.` : `Hay ${conflicts.length} turno${conflicts.length === 1 ? "" : "s"} en un día marcado como cerrado.`}</strong>
+            <p>{draft?.date === date ? "Si guardás este horario, revisá: " : "Revisá: "}{conflicts.map((shift) => `${shift.employeeName} (${shift.startTime}-${shift.endTime})`).join(", ")}.</p>
+          </div>
+        </div>
+      ) : null}
       {error ? <p className="form-error">{error}</p> : null}
       <div className="business-hours-list">
         {exceptions.length ? exceptions.map((row) => (
@@ -901,7 +935,8 @@ function HolidayControlPanel({
   onForm,
   onSave,
   onDelete,
-  onReset
+  onReset,
+  onEditBusinessHours
 }: {
   holidays: ScheduleResponse["holidays"];
   form: HolidayForm;
@@ -912,8 +947,9 @@ function HolidayControlPanel({
   onSave: () => void;
   onDelete: (id: string) => void;
   onReset: () => void;
+  onEditBusinessHours: (date: string) => void;
 }) {
-  const visibleHolidays = holidays.filter((holiday) => holiday.shiftCount > 0 || holiday.source === "manual");
+  const visibleHolidays = holidays;
 
   return (
     <div className="schedule-holiday-panel">
@@ -921,6 +957,8 @@ function HolidayControlPanel({
         <h3>Feriados contemplados</h3>
         <span className="period-chip">{visibleHolidays.length}</span>
       </div>
+      <p className="muted-text">Para extender o acortar la atención de un feriado, editá el horario de esa fecha.</p>
+      <p className="muted-text">El campo de cierre aquí también afecta turnos automáticos. Si solo cambia la atención al público, usá el botón Atención.</p>
       <form
         className="holiday-form"
         onSubmit={(event) => {
@@ -976,6 +1014,12 @@ function HolidayControlPanel({
               <span className={`signal-pill ${holiday.kind === "closure" ? "red" : holiday.source === "national" ? "amber" : "blue"}`}>
                 {holiday.kind === "closure" ? "Cierre" : holiday.source === "national" ? "Oficial" : "Manual"}
               </span>
+              {holiday.kind !== "closure" ? (
+                <button className="secondary-button compact" onClick={() => onEditBusinessHours(holiday.date)} type="button">
+                  <Clock3 size={15} aria-hidden="true" />
+                  Atención
+                </button>
+              ) : null}
               {holiday.id ? (
                 <div className="row-actions">
                   <button

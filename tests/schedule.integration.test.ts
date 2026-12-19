@@ -271,6 +271,27 @@ test("turnos: alta, edicion, reasignacion, conflicto, auditoria y persistencia",
   assert.equal((await request(`/api/schedule/business-hours/${historical}`, { method: "DELETE" })).response.status, 200);
   assert.equal((await request(`/api/schedule/business-hours?date=${historical}`)).body.isException, false);
 
+  const christmas = "2026-12-25";
+  const christmasHours = await request(`/api/schedule/business-hours?date=${christmas}`);
+  assert.equal(christmasHours.response.status, 200);
+  assert.equal(christmasHours.body.closeTime, "19:30");
+  assert.equal((await request("/api/schedule/business-hours", {
+    method: "PUT",
+    body: JSON.stringify({ date: christmas, active: true, openTime: "08:30", closeTime: "20:45" })
+  })).response.status, 200);
+  assert.equal((await request(`/api/schedule/business-hours?date=${christmas}`)).body.closeTime, "20:45");
+  assert.equal((await request(`/api/schedule/business-hours/${christmas}`, { method: "DELETE" })).response.status, 200);
+
+  const christmasEve = "2026-12-24";
+  assert.equal((await request("/api/schedule/business-hours", {
+    method: "PUT",
+    body: JSON.stringify({ date: christmasEve, active: true, openTime: "08:00", closeTime: "14:00" })
+  })).response.status, 200);
+  const eveHours = await request(`/api/schedule/business-hours?date=${christmasEve}`);
+  assert.equal(eveHours.body.openTime, "08:00");
+  assert.equal(eveHours.body.closeTime, "14:00");
+  assert.equal((await request(`/api/schedule/business-hours/${christmasEve}`, { method: "DELETE" })).response.status, 200);
+
   } finally {
     await close(server);
   }

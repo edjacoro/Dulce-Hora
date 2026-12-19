@@ -1770,12 +1770,19 @@ a {
 
 .business-hours-panel .table-heading h2 { display: flex; align-items: center; gap: 8px; }
 .business-hours-panel .table-heading p { margin: 4px 0 0; }
+.business-hours-holidays { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; margin-top: 16px; }
+.business-hours-holidays > span { margin-right: 4px; color: var(--muted); font-size: 0.77rem; font-weight: 800; text-transform: uppercase; }
+.business-hours-holidays button { max-width: 100%; min-height: 34px; padding: 5px 10px; border: 1px solid #e5d1b0; border-radius: 6px; background: #fffaf0; color: #72521d; font-size: 0.8rem; font-weight: 700; text-align: left; }
+.business-hours-holidays button:hover, .business-hours-holidays button.active { border-color: var(--red); background: var(--red-soft); color: var(--red-dark); }
 .business-hours-form { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto; gap: 12px; align-items: end; margin-top: 18px; }
 .business-hours-form label:not(.checkbox-label) { display: grid; gap: 6px; font-weight: 700; }
 .business-hours-form input[type="date"], .business-hours-form input[type="time"] { width: 100%; min-width: 0; min-height: 42px; border: 1px solid var(--line); border-radius: 6px; padding: 8px; background: #fff; }
 .business-hours-closed { min-height: 42px; white-space: nowrap; }
 .business-hours-actions { display: flex; flex-wrap: wrap; gap: 8px; grid-column: 1 / -1; }
 .business-hours-current { margin: 14px 0; }
+.business-hours-alert { display: flex; gap: 10px; align-items: flex-start; margin: 14px 0; padding: 12px 14px; border-left: 3px solid var(--red); border-radius: 4px; background: var(--red-soft); color: var(--red-dark); }
+.business-hours-alert svg { flex: 0 0 auto; margin-top: 1px; }
+.business-hours-alert p { margin: 4px 0 0; line-height: 1.4; overflow-wrap: anywhere; }
 .business-hours-list { display: grid; gap: 8px; margin-top: 16px; }
 .business-hours-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto auto; gap: 12px; align-items: center; padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; }
 
@@ -1785,6 +1792,7 @@ a {
   .business-hours-row { grid-template-columns: minmax(0, 1fr) auto auto; }
   .business-hours-row span { grid-column: 1 / -1; grid-row: 2; }
   .business-hours-row .secondary-button { grid-column: 3; grid-row: 1; }
+  .business-hours-holidays > span { flex-basis: 100%; }
 }
 
 .schedule-day-head > div {
@@ -2379,10 +2387,12 @@ a {
 
 .holiday-form {
   display: grid;
-  grid-template-columns: 138px 112px minmax(0, 1fr) 102px auto auto;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
   align-items: center;
 }
+
+.holiday-form input:nth-child(3) { grid-column: 1 / -1; }
 
 .holiday-form input,
 .holiday-form select {
@@ -2399,7 +2409,7 @@ a {
 
 .holiday-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto auto;
+  grid-template-columns: minmax(0, 1fr) auto auto auto auto;
   gap: 10px;
   align-items: center;
   padding: 9px 10px;
@@ -2423,6 +2433,20 @@ a {
 .holiday-row-metrics {
   justify-items: end;
   min-width: 96px;
+}
+
+@media (max-width: 900px) {
+  .holiday-form input, .holiday-form select, .holiday-form button { min-width: 0; }
+  .holiday-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .holiday-row-metrics { grid-column: 1; justify-items: start; }
+  .holiday-row > .signal-pill { grid-column: 2; grid-row: 1; }
+  .holiday-row > .secondary-button, .holiday-row > .row-actions { justify-self: end; }
+}
+
+@media (max-width: 480px) {
+  .holiday-form { grid-template-columns: 1fr; }
+  .holiday-form input:nth-child(3) { grid-column: 1; }
+  .holiday-row-metrics { min-width: 0; }
 }
 
 .row-actions {
