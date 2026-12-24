@@ -58,9 +58,10 @@ export function ProductsPage() {
     direction: "desc"
   });
   const [costDrafts, setCostDrafts] = useState<Record<string, string>>({});
+  const [costUnitDrafts, setCostUnitDrafts] = useState<Record<string, "unit" | "kg" | "">>({});
   const saveCost = useMutation({
-    mutationFn: ({ productId, cost }: { productId: string; cost: number | null }) =>
-      api(`/api/products/${productId}/cost`, { method: "PATCH", body: JSON.stringify({ cost }) }),
+    mutationFn: ({ productId, cost, costBasis }: { productId: string; cost: number | null; costBasis: "unit" | "kg" }) =>
+      api(`/api/products/${productId}/cost`, { method: "PATCH", body: JSON.stringify({ cost, costBasis }) }),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ["product-performance"] });
     }
@@ -188,7 +189,7 @@ export function ProductsPage() {
               value={formatCurrency(data.summary.revenue)}
               tone="blue"
             />
-            <Kpi icon={ShoppingBag} label="Unidades vendidas" value={formatNumber(data.summary.quantitySold)} />
+            <Kpi icon={ShoppingBag} label="Renglones de productos" value={formatNumber(data.summary.quantitySold)} />
             <Kpi icon={PackageSearch} label="Productos vendidos" value={data.summary.soldProducts} tone="green" />
             <Kpi
               icon={ReceiptText}
@@ -233,7 +234,7 @@ export function ProductsPage() {
               rows={lowRotation.map((product) => ({
                 label: product.label,
                 value: formatPercent(product.share),
-                detail: `${formatCurrency(product.revenue)} - ${formatNumber(product.quantitySold)} unidades`
+                detail: `${formatCurrency(product.revenue)} - ${formatNumber(product.quantitySold)} ${quantityLabel(product.costUnit)}`
               }))}
             />
           </div>
@@ -250,23 +251,25 @@ export function ProductsPage() {
             </div>
             <div className="data-table-wrap">
               <table className="data-table product-cost-table">
-                <thead><tr><th>Producto</th><th>Costo unitario</th><th>Costo estimado</th><th>Resultado bruto</th><th>Margen</th><th>Guardar</th></tr></thead>
+                <thead><tr><th>Producto</th><th>Cantidad</th><th>Costo por</th><th>Costo estimado</th><th>Resultado bruto</th><th>Margen</th><th>Guardar</th></tr></thead>
                 <tbody>
                   {products.filter((product) => product.productId).map((product) => {
-                    const draft = costDrafts[product.productId!] ?? (product.unitCost == null ? "" : String(product.unitCost));
+                    const draft = costDrafts[product.productId!] ?? (product.costUnit && product.unitCost != null ? String(product.unitCost) : "");
+                    const costUnit = costUnitDrafts[product.productId!] ?? product.costUnit ?? "";
                     return (
                       <tr key={`cost-${product.productId}`}>
-                        <td><strong>{product.label}</strong><span className="cell-muted">{product.category}</span></td>
+                        <td><strong>{product.label}</strong><span className="cell-muted">{product.category}</span>
+                          {!product.costUnit && product.unitCost != null ? <span className="cell-muted">Costo anterior: {formatCurrency(product.unitCost)}. Volver a cargar.</span> : null}</td>
+                        <td>{formatNumber(product.quantitySold)} <span className="cell-muted">{quantityLabel(product.costUnit)}</span></td>
                         <td>
-                          <input
-                            aria-label={`Costo de ${product.label}`}
-                            className="table-number-input"
-                            min="0"
-                            step="0.01"
-                            type="number"
-                            value={draft}
-                            onChange={(event) => setCostDrafts((current) => ({ ...current, [product.productId!]: event.target.value }))}
-                          />
+                          <div className="product-cost-inputs">
+                            <input aria-label={`Costo de ${product.label}`} className="table-number-input" min="0" step="0.01" type="number"
+                              value={draft} onChange={(event) => setCostDrafts((current) => ({ ...current, [product.productId!]: event.target.value }))} />
+                            <select aria-label={`Unidad de costo de ${product.label}`} value={costUnit}
+                              onChange={(event) => setCostUnitDrafts((current) => ({ ...current, [product.productId!]: event.target.value as "unit" | "kg" | "" }))}>
+                              <option value="">Elegir</option><option value="unit">Unidad</option><option value="kg">Kilo</option>
+                            </select>
+                          </div>
                         </td>
                         <td>{product.estimatedCost == null ? "Sin costo" : formatCurrency(product.estimatedCost)}</td>
                         <td>{product.estimatedGrossProfit == null ? "-" : formatCurrency(product.estimatedGrossProfit)}</td>
@@ -274,8 +277,8 @@ export function ProductsPage() {
                         <td>
                           <button
                             className="icon-only-button"
-                            disabled={saveCost.isPending || (draft !== "" && !Number.isFinite(Number(draft)))}
-                            onClick={() => saveCost.mutate({ productId: product.productId!, cost: draft === "" ? null : Number(draft) })}
+                            disabled={saveCost.isPending || !costUnit || draft === "" || !Number.isFinite(Number(draft)) || Number(draft) < 0}
+                            onClick={() => saveCost.mutate({ productId: product.productId!, cost: Number(draft), costBasis: costUnit as "unit" | "kg" })}
                             title="Guardar costo"
                             type="button"
                           ><Save size={16} aria-hidden="true" /></button>
@@ -303,7 +306,7 @@ export function ProductsPage() {
                     <tr>
                       <SortableTh<ProductSortKey> label="Producto" sortKey="label" sort={sort} onSort={setSort} />
                       <SortableTh<ProductSortKey> label="Venta" sortKey="revenue" sort={sort} onSort={setSort} />
-                      <SortableTh<ProductSortKey> label="Unidades" sortKey="quantitySold" sort={sort} onSort={setSort} />
+                      <SortableTh<ProductSortKey> label="Cantidad" sortKey="quantitySold" sort={sort} onSort={setSort} />
                       <SortableTh<ProductSortKey> label="Tickets" sortKey="tickets" sort={sort} onSort={setSort} />
                       <SortableTh<ProductSortKey> label="Part." sortKey="share" sort={sort} onSort={setSort} />
                       <SortableTh<ProductSortKey>
@@ -329,7 +332,7 @@ export function ProductsPage() {
                           {formatCurrency(product.revenue)}
                           <Meter value={product.share} max={100} />
                         </td>
-                        <td>{formatNumber(product.quantitySold)}</td>
+                        <td>{formatNumber(product.quantitySold)}<span className="cell-muted">{quantityLabel(product.costUnit)}</span></td>
                         <td>{formatInteger(product.tickets)}</td>
                         <td>{formatPercent(product.share)}</td>
                         <td>{formatCurrency(product.averageUnitPrice)}</td>
@@ -710,6 +713,10 @@ function formatNumber(value: number) {
   return new Intl.NumberFormat("es-AR", {
     maximumFractionDigits: 2
   }).format(value);
+}
+
+function quantityLabel(unit: ProductRow["costUnit"]) {
+  return unit === "kg" ? "kg" : unit === "unit" ? "un." : "sin unidad";
 }
 
 function formatInteger(value: number) {

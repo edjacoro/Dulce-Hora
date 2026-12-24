@@ -263,6 +263,7 @@ export type ProductPerformance = {
     wasteRecords: number;
     averageUnitPrice: number;
     unitCost: number | null;
+    costUnit: "unit" | "kg" | null;
     estimatedCost: number | null;
     estimatedGrossProfit: number | null;
     estimatedGrossMargin: number | null;

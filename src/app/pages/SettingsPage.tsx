@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
-import { Building2, ListChecks, Users } from "lucide-react";
+import { Building2, CircleCheck, Clock3, MapPin, ListChecks, Users } from "lucide-react";
 import { api } from "../api";
+import { formatBranchName } from "../branchScope";
 
 type SettingsResponse = {
   users: Array<{ id: string; name: string; email: string; role: string; active: boolean; avatar_url: string | null }>;
@@ -28,10 +29,15 @@ export function SettingsPage() {
       <div className="settings-grid">
         <Panel title="Sucursales" icon={Building2}>
           {settings.data?.branches.map((branch) => (
-            <div className="list-row" key={branch.id}>
-              <strong>{branch.name}</strong>
-              <span>{branch.address ?? "Dirección pendiente"}</span>
-              <span>{branch.active ? "Activa" : "Pendiente de activar"}</span>
+            <div className={`list-row branch-settings-row ${branch.active ? "active" : "pending"}`} key={branch.id}>
+              <div className="branch-settings-identity">
+                <strong>{formatBranchName(branch.name)}</strong>
+                <span><MapPin size={14} aria-hidden="true" />{branch.address ?? "Dirección pendiente"}</span>
+              </div>
+              <span className={`branch-settings-status ${branch.active ? "active" : "pending"}`}>
+                {branch.active ? <CircleCheck size={15} aria-hidden="true" /> : <Clock3 size={15} aria-hidden="true" />}
+                {branch.active ? "Activa" : "Pendiente de activar"}
+              </span>
             </div>
           ))}
         </Panel>

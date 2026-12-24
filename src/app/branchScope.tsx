@@ -7,9 +7,14 @@ import { setApiBranchScope } from "./api";
 const STORAGE_KEY = "dulce-hora-active-branch-v1";
 
 export function formatBranchName(name: string | undefined) {
-  if (!name) return "JURAMENTO - Villa Urquiza";
-  if (name === "Consolidado" || name.toLowerCase().includes("juramento")) return name;
-  return name.toLowerCase().includes("villa urquiza") ? `JURAMENTO - ${name}` : name;
+  const normalized = name?.trim().toLowerCase() ?? "";
+  if (!normalized || ["villa urquiza", "juramento", "juramento - villa urquiza", "juramento - v. urquiza"].includes(normalized)) {
+    return "JURAMENTO - V. Urquiza";
+  }
+  if (["nahuel huapi", "n. huapi", "n. huapi - v. urquiza"].includes(normalized)) {
+    return "N. HUAPI - V. Urquiza";
+  }
+  return name!.trim();
 }
 
 type BranchScopeValue = {

@@ -25,6 +25,7 @@ import { registerExpenseRoutes } from "./expenses.js";
 import { registerFinanceRoutes } from "./finance.js";
 import { ensureDefaultScheduleCoverage, registerScheduleRoutes } from "./schedule.js";
 import { addBranchScopeFilter, readBranchScope, readWriteBranch } from "./branchScope.js";
+import { productEstimatedCost, productQuantity, type CostBasis } from "./productCost.js";
 
 export const app = express();
 const port = Number(process.env.PORT ?? 8787);
@@ -153,7 +154,8 @@ const corporateSaleSchema = z.object({
   notes: z.string().trim().max(500).optional().default("")
 });
 const productCostSchema = z.object({
-  cost: z.number().min(0).max(100_000_000).nullable()
+  cost: z.number().min(0).max(100_000_000).nullable(),
+  costBasis: z.enum(["unit", "kg"])
 });
 
 type DateRange = {
@@ -840,6 +842,7 @@ app.get("/api/products/performance", requireAuth, async (req, res) => {
       category: string;
       quantity_sold: string;
       unit_cost: string | null;
+      cost_basis: CostBasis;
       revenue: string;
       tickets: string;
     }>(
@@ -861,14 +864,15 @@ app.get("/api/products/performance", requireAuth, async (req, res) => {
               p.id as product_id,
               coalesce(p.canonical_name, il.original_name) as label,
               coalesce(c.name, 'Sin categoria') as category,
-              count(il.id)::text as quantity_sold,
+              coalesce(sum(il.quantity), 0)::text as quantity_sold,
               p.cost::text as unit_cost,
+              p.cost_basis,
               coalesce(sum(${allocatedItemRevenue}), 0)::text as revenue,
               count(distinct il.sales_document_id)::text as tickets
        from item_lines il
        left join products p on p.id = il.normalized_product_id
        left join categories c on c.id = p.category_id
-       group by ${itemBaseProductKey}, p.id, p.cost, coalesce(p.canonical_name, il.original_name), coalesce(c.name, 'Sin categoria')`,
+       group by ${itemBaseProductKey}, p.id, p.cost, p.cost_basis, coalesce(p.canonical_name, il.original_name), coalesce(c.name, 'Sin categoria')`,
       salesParams
     ),
     queryOne<{
@@ -908,10 +912,14 @@ app.get("/api/products/performance", requireAuth, async (req, res) => {
       waste_quantity: string;
       waste_cost: string;
       waste_records: string;
+      unit_cost: string | null;
+      cost_basis: CostBasis;
     }>(
       `select ${wasteKey} as product_key,
               coalesce(p.canonical_name, 'Producto sin nombre') as label,
               coalesce(c.name, 'Sin categoria') as category,
+              p.cost::text as unit_cost,
+              p.cost_basis,
               coalesce(sum(wr.quantity), 0)::text as waste_quantity,
               coalesce(sum(wr.total_cost), 0)::text as waste_cost,
               count(wr.id)::text as waste_records
@@ -920,7 +928,7 @@ app.get("/api/products/performance", requireAuth, async (req, res) => {
        left join products p on p.id = wr.product_id
        left join categories c on c.id = p.category_id
        where ${wasteFilters.join(" and ")}
-       group by ${wasteKey}, coalesce(p.canonical_name, 'Producto sin nombre'), coalesce(c.name, 'Sin categoria')`,
+       group by ${wasteKey}, p.cost, p.cost_basis, coalesce(p.canonical_name, 'Producto sin nombre'), coalesce(c.name, 'Sin categoria')`,
       wasteParams
     )
   ]);
@@ -939,6 +947,8 @@ app.get("/api/products/performance", requireAuth, async (req, res) => {
       wasteCost: number;
       wasteRecords: number;
       unitCost: number | null;
+      costBasis: CostBasis;
+      rawQuantity: number;
     }
   >();
 
@@ -948,20 +958,22 @@ app.get("/api/products/performance", requireAuth, async (req, res) => {
       productId: row.product_id,
       label: row.label,
       category: row.category,
-      quantitySold: toNumber(row.quantity_sold),
+      quantitySold: productQuantity(toNumber(row.quantity_sold), row.cost_basis ?? "legacy_line"),
+      rawQuantity: toNumber(row.quantity_sold),
       revenue: toNumber(row.revenue),
       tickets: toNumber(row.tickets),
       wasteQuantity: 0,
       wasteCost: 0,
-      wasteRecords: 0
-      ,unitCost: row.unit_cost == null ? null : toNumber(row.unit_cost)
+      wasteRecords: 0,
+      unitCost: row.unit_cost == null ? null : toNumber(row.unit_cost),
+      costBasis: row.cost_basis ?? "legacy_line"
     });
   }
 
   for (const row of wasteRows.rows) {
     const existing = rowsByKey.get(row.product_key);
     if (existing) {
-      existing.wasteQuantity = toNumber(row.waste_quantity);
+      existing.wasteQuantity = productQuantity(toNumber(row.waste_quantity), existing.costBasis);
       existing.wasteCost = toNumber(row.waste_cost);
       existing.wasteRecords = toNumber(row.waste_records);
     } else {
@@ -971,12 +983,14 @@ app.get("/api/products/performance", requireAuth, async (req, res) => {
         label: row.label,
         category: row.category,
         quantitySold: 0,
+        rawQuantity: 0,
         revenue: 0,
         tickets: 0,
-        wasteQuantity: toNumber(row.waste_quantity),
+        wasteQuantity: productQuantity(toNumber(row.waste_quantity), row.cost_basis ?? "legacy_line"),
         wasteCost: toNumber(row.waste_cost),
         wasteRecords: toNumber(row.waste_records),
-        unitCost: null
+        unitCost: row.unit_cost == null ? null : toNumber(row.unit_cost),
+        costBasis: row.cost_basis ?? "legacy_line"
       });
     }
   }
@@ -990,12 +1004,13 @@ app.get("/api/products/performance", requireAuth, async (req, res) => {
       const wasteUnitRate =
         row.quantitySold > 0 ? (row.wasteQuantity / row.quantitySold) * 100 : row.wasteQuantity > 0 ? 100 : 0;
       const averageUnitPrice = row.quantitySold > 0 ? row.revenue / row.quantitySold : 0;
-      const estimatedCost = row.unitCost == null ? null : row.quantitySold * row.unitCost;
+      const estimatedCost = productEstimatedCost(row.rawQuantity, row.unitCost, row.costBasis);
       const estimatedGrossProfit = estimatedCost == null ? null : row.revenue - estimatedCost - row.wasteCost;
       const signal = productSignal({ share, wasteRate, revenue: row.revenue, wasteCost: row.wasteCost });
 
       return {
         ...row,
+        costUnit: row.costBasis === "legacy_line" ? null : row.costBasis,
         averageUnitPrice,
         estimatedCost,
         estimatedGrossProfit,
@@ -1837,8 +1852,8 @@ app.get("/api/products/aliases", requireAuth, async (req, res) => {
 
 app.patch("/api/products/:id/cost", requireRole(["owner", "administrator", "manager"]), async (req, res) => {
   const input = productCostSchema.parse(req.body ?? {});
-  const existing = await queryOne<{ id: string; canonical_name: string; cost: string | null }>(
-    `select id, canonical_name, cost::text
+  const existing = await queryOne<{ id: string; canonical_name: string; cost: string | null; cost_basis: CostBasis }>(
+    `select id, canonical_name, cost::text, cost_basis
      from products
      where id = $1 and organization_id = $2`,
     [req.params.id, req.user!.organization_id]
@@ -1848,10 +1863,10 @@ app.patch("/api/products/:id/cost", requireRole(["owner", "administrator", "mana
     return;
   }
 
-  await db.query("update products set cost = $1 where id = $2", [input.cost, existing.id]);
+  await db.query("update products set cost = $1, cost_basis = $2 where id = $3", [input.cost, input.costBasis, existing.id]);
   await audit(req.user!.organization_id, req.user!.id, "product.cost.updated", "products", existing.id,
-    { cost: existing.cost }, { cost: input.cost });
-  res.json({ id: existing.id, cost: input.cost });
+    { cost: existing.cost, costBasis: existing.cost_basis }, { cost: input.cost, costBasis: input.costBasis });
+  res.json({ id: existing.id, cost: input.cost, costBasis: input.costBasis });
 });
 
 app.get("/api/waste/records", requireAuth, async (req, res) => {

@@ -140,7 +140,7 @@ export async function downloadProductsPdf(data: ProductPerformance, periodLabel:
   const report = createReport("Productos", periodLabel, "Ranking de venta, rotacion y merma cruzada");
   report.metrics([
     { label: "Venta productos", value: formatCurrency(data.summary.revenue), tone: "blue" },
-    { label: "Unidades", value: formatNumber(data.summary.quantitySold), tone: "green" },
+    { label: "Renglones", value: formatNumber(data.summary.quantitySold), tone: "green" },
     { label: "Articulos/ticket", value: formatNumber(data.summary.itemsPerTicket), tone: "slate" },
     { label: "Merma asociada", value: formatCurrency(data.summary.wasteCost), tone: "red" },
     { label: "Merma/venta", value: formatPercent(data.summary.wasteRate), tone: data.summary.wasteRate >= 3 ? "red" : "green" }
@@ -150,7 +150,7 @@ export async function downloadProductsPdf(data: ProductPerformance, periodLabel:
     data.products.slice(0, 10).map((row) => ({
       label: row.label,
       value: row.revenue,
-      detail: `${formatPercent(row.share)} de venta - ${formatNumber(row.quantitySold)} un.`
+      detail: `${formatPercent(row.share)} de venta - ${formatNumber(row.quantitySold)} ${row.costUnit === "kg" ? "kg" : row.costUnit === "unit" ? "un." : "sin unidad"}`
     })),
     formatCurrency
   );
@@ -168,11 +168,11 @@ export async function downloadProductsPdf(data: ProductPerformance, periodLabel:
   );
   report.table(
     "Estado por producto",
-    ["Producto", "Venta", "Unid.", "Tickets", "Merma %", "Neto", "Senal"],
+    ["Producto", "Venta", "Cantidad", "Tickets", "Merma %", "Neto", "Senal"],
     data.products.map((row) => [
       row.label,
       formatCurrency(row.revenue),
-      formatNumber(row.quantitySold),
+      `${formatNumber(row.quantitySold)} ${row.costUnit === "kg" ? "kg" : row.costUnit === "unit" ? "un." : "sin unidad"}`,
       formatInteger(row.tickets),
       formatPercent(row.wasteRate),
       formatCurrency(row.netAfterWaste),

@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarSync, CheckCircle2, FileSpreadsheet, LockKeyhole, Server, Upload } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { api } from "../api";
+import { formatBranchName } from "../branchScope";
 import { invalidateDulceHoraReporting } from "../dulceHoraDetails";
 import { useDulceHoraImportJob } from "../dulceHoraImportJob";
 import { canRunDulceHoraDateSyncFromThisHost } from "../runtime";
@@ -537,7 +538,7 @@ export function IntegrationPage() {
             {status.data.syncRuns.map((run) => (
               <div className="list-row" key={run.id}>
                 <strong>
-                  {run.branch_name} - {run.status}
+                  {formatBranchName(run.branch_name)} - {run.status}
                 </strong>
                 <span>
                   {new Date(run.started_at).toLocaleString("es-AR")} - {run.records_received}{" "}
