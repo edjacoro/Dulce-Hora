@@ -271,6 +271,55 @@ test("turnos: alta, edicion, reasignacion, conflicto, auditoria y persistencia",
   assert.equal((await request(`/api/schedule/business-hours/${historical}`, { method: "DELETE" })).response.status, 200);
   assert.equal((await request(`/api/schedule/business-hours?date=${historical}`)).body.isException, false);
 
+  const branch = await db.query<{ id: string }>(
+    "select id from branches where organization_id = $1 and active = true order by created_at limit 1",
+    [organization.rows[0].id]
+  );
+  assert.ok(branch.rows[0]?.id);
+  const pastryId = randomUUID();
+  const chipaId = randomUUID();
+  for (const [id, name, cost] of [[pastryId, `Medialunas prueba ${suffix}`, 3200], [chipaId, `Chipa prueba ${suffix}`, null]] as const) {
+    await db.query("insert into products (id, organization_id, canonical_name, cost) values ($1, $2, $3, $4)",
+      [id, organization.rows[0].id, name, cost]);
+  }
+  for (const [productId, quantity, total] of [[pastryId, 274, 173500], [chipaId, 5140, 106912]] as const) {
+    const documentId = randomUUID();
+    await db.query(
+      `insert into sales_documents (id, branch_id, document_type, sale_date, total, status, source)
+       values ($1, $2, 'Factura', $3, $4, 'active', 'test')`,
+      [documentId, branch.rows[0].id, date, total]
+    );
+    await db.query(
+      `insert into sale_items (id, sales_document_id, original_name, normalized_product_id, quantity, line_total)
+       values ($1, $2, $3, $4, $5, $6)`,
+      [randomUUID(), documentId, productId, productId, quantity, total]
+    );
+  }
+  const productPath = `/api/products/performance?from=${date}&to=${date}`;
+  const beforeCosts = await request(productPath);
+  assert.equal(beforeCosts.response.status, 200);
+  const oldPastry = beforeCosts.body.products.find((row: any) => row.productId === pastryId);
+  assert.equal(oldPastry.quantitySold, 274);
+  assert.equal(oldPastry.unitCost, 3200);
+  assert.equal(oldPastry.costUnit, null);
+  assert.equal(oldPastry.estimatedCost, null);
+
+  assert.equal((await request(`/api/products/${pastryId}/cost`, {
+    method: "PATCH", body: JSON.stringify({ cost: 500, costBasis: "unit" })
+  })).response.status, 200);
+  assert.equal((await request(`/api/products/${chipaId}/cost`, {
+    method: "PATCH", body: JSON.stringify({ cost: 10000, costBasis: "kg" })
+  })).response.status, 200);
+  const afterCosts = await request(productPath);
+  assert.equal(afterCosts.response.status, 200);
+  const pastry = afterCosts.body.products.find((row: any) => row.productId === pastryId);
+  const chipa = afterCosts.body.products.find((row: any) => row.productId === chipaId);
+  assert.equal(pastry.costUnit, "unit");
+  assert.equal(pastry.estimatedCost, 137000);
+  assert.equal(chipa.costUnit, "kg");
+  assert.equal(chipa.quantitySold, 5.14);
+  assert.equal(chipa.estimatedCost, 51400);
+
   const christmas = "2026-12-25";
   const christmasHours = await request(`/api/schedule/business-hours?date=${christmas}`);
   assert.equal(christmasHours.response.status, 200);
